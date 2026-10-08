@@ -471,6 +471,10 @@ html{scroll-behavior:smooth}
 .booth-card:hover{transform:translateY(-4px);box-shadow:0 14px 32px rgba(0,0,0,.2)}
 .booth-card img{width:100%;height:100%;object-fit:cover;display:block}
 .booth-empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:60px 20px;font-size:15px;line-height:1.6}
+.sess-card{display:flex;flex-direction:column;gap:10px}
+.sess-card>a:first-child{display:block;border-radius:14px;overflow:hidden;background:var(--card,#fff);box-shadow:0 8px 24px rgba(0,0,0,.12);aspect-ratio:3/4}
+.sess-card>a:first-child img{width:100%;height:100%;object-fit:cover;display:block}
+.sess-dl{display:block;text-align:center;text-decoration:none;font-weight:700;font-size:14px;padding:11px 12px;border-radius:12px}
 </style>
 
 </head>
@@ -1072,11 +1076,13 @@ async function delReview(id){
 /* ============ render ============ */
 function render(){
   const app=$('#app');const h=location.hash;const onPricing=(h==='#/pricing');const onBooth=(h==='#/booth');
-  $('#searchBox').style.visibility=(state.albumId||onPricing||onBooth)?'hidden':'visible';
+  const sess=h.startsWith('#/s/')?decodeURIComponent(h.slice(4)):null;
+  $('#searchBox').style.visibility=(state.albumId||onPricing||onBooth||sess)?'hidden':'visible';
   const nh=$('#navHome'),np=$('#navPrice'),nb=$('#navBooth');
-  if(nh){nh.classList.toggle('active',!onPricing&&!onBooth);np.classList.toggle('active',onPricing);}
+  if(nh){nh.classList.toggle('active',!onPricing&&!onBooth&&!sess);np.classList.toggle('active',onPricing);}
   if(nb)nb.classList.toggle('active',onBooth);
   if(onPricing)renderPricing(app);
+  else if(sess)renderSession(app,sess);
   else if(onBooth)renderBooth(app);
   else if(state.albumId)renderAlbum(app);
   else renderHome(app);
@@ -1152,6 +1158,45 @@ async function renderBooth(app){
   }catch(e){
     grid.innerHTML='<div class="booth-empty">Không tải được ảnh. Kiểm tra mạng, hoặc bật "Resource list" trên Cloudinary.<br><small>'+esc(e.message)+'</small></div>';
   }
+}
+
+/* ============ Ảnh của 1 lượt chụp (QR trên giấy -> #/s/<id>) ============ */
+async function renderSession(app,id){
+  app.innerHTML=`<div class="phead">
+      <div class="kick">Young Booth · Ảnh của bạn</div>
+      <h2 class="ptitle">Ảnh lượt chụp của bạn</h2>
+      <p>Tải Ảnh, GIF và Boomerang của bạn. Link lưu trong ${BOOTH_DAYS} ngày.</p>
+    </div>
+    <div id="sessGrid" class="booth-grid"><div class="booth-empty">Đang tải ảnh…</div></div>`;
+  const grid=$('#sessGrid');
+  async function load(attempt){
+    try{
+      const url=`https://res.cloudinary.com/${BOOTH_CLOUD}/image/list/sess-${encodeURIComponent(id)}.json?_=${Date.now()}`;
+      const r=await fetch(url,{cache:'no-store'});
+      if(r.status===404){
+        if(attempt<3){ setTimeout(()=>{ if(location.hash==='#/s/'+id) load(attempt+1); },2500); return; }
+        grid.innerHTML='<div class="booth-empty">Chưa thấy ảnh. Ảnh có thể đang được tải lên — thử tải lại sau ít giây. (Hoặc đã quá '+BOOTH_DAYS+' ngày.)</div>'; return;
+      }
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      const j=await r.json();
+      if(location.hash!=='#/s/'+id)return;
+      let items=(j.resources||[]).slice();
+      if(!items.length){ grid.innerHTML='<div class="booth-empty">Chưa có ảnh.</div>'; return; }
+      // Ảnh (png) trước, rồi GIF/Boomerang
+      items.sort((a,b)=> (a.format==='png'?0:1)-(b.format==='png'?0:1));
+      let gifN=0;
+      grid.innerHTML=items.map(x=>{
+        const isGif=x.format==='gif'; const label=isGif?('Ảnh động'+(++gifN>1?' '+gifN:'')):'Ảnh';
+        const full=boothUrl(x,'q_auto');
+        const thumb=boothUrl(x, isGif?'q_auto':'c_fit,w_600,h_800,q_auto,f_auto');
+        return `<div class="sess-card">
+          <a href="${full}" target="_blank" rel="noopener"><img loading="lazy" src="${thumb}" alt="${label}"></a>
+          <a class="btn sess-dl" href="${full}" download target="_blank" rel="noopener">⬇ Tải ${label}</a>
+        </div>`;
+      }).join('');
+    }catch(e){ grid.innerHTML='<div class="booth-empty">Không tải được. <small>'+esc(e.message)+'</small></div>'; }
+  }
+  load(0);
 }
 
 function coverOf(a){
