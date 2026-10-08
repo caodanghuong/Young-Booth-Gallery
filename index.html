@@ -464,6 +464,13 @@ html{scroll-behavior:smooth}
   .search{max-width:none}
   .photos{columns:2 140px}
 }
+.booth-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;padding:6px 0 64px}
+@media(max-width:920px){.booth-grid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:620px){.booth-grid{grid-template-columns:repeat(2,1fr)}}
+.booth-card{display:block;border-radius:14px;overflow:hidden;background:var(--card,#fff);box-shadow:0 8px 24px rgba(0,0,0,.12);transition:transform .15s,box-shadow .15s;aspect-ratio:5/7}
+.booth-card:hover{transform:translateY(-4px);box-shadow:0 14px 32px rgba(0,0,0,.2)}
+.booth-card img{width:100%;height:100%;object-fit:cover;display:block}
+.booth-empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:60px 20px;font-size:15px;line-height:1.6}
 </style>
 
 </head>
@@ -492,6 +499,7 @@ html{scroll-behavior:smooth}
     </div>
     <nav class="topnav">
       <a id="navHome" href="#/">Trang chủ</a>
+      <a id="navBooth" href="#/booth">Ảnh Booth</a>
       <a id="navPrice" href="#/pricing">Báo giá</a>
     </nav>
     <div class="hdr-spacer"></div>
@@ -1063,11 +1071,13 @@ async function delReview(id){
 
 /* ============ render ============ */
 function render(){
-  const app=$('#app');const h=location.hash;const onPricing=(h==='#/pricing');
-  $('#searchBox').style.visibility=(state.albumId||onPricing)?'hidden':'visible';
-  const nh=$('#navHome'),np=$('#navPrice');
-  if(nh){nh.classList.toggle('active',!onPricing);np.classList.toggle('active',onPricing);}
+  const app=$('#app');const h=location.hash;const onPricing=(h==='#/pricing');const onBooth=(h==='#/booth');
+  $('#searchBox').style.visibility=(state.albumId||onPricing||onBooth)?'hidden':'visible';
+  const nh=$('#navHome'),np=$('#navPrice'),nb=$('#navBooth');
+  if(nh){nh.classList.toggle('active',!onPricing&&!onBooth);np.classList.toggle('active',onPricing);}
+  if(nb)nb.classList.toggle('active',onBooth);
   if(onPricing)renderPricing(app);
+  else if(onBooth)renderBooth(app);
   else if(state.albumId)renderAlbum(app);
   else renderHome(app);
   renderFooter();
@@ -1109,6 +1119,39 @@ function renderPricing(app){
     <div class="tiers">${tiers}</div>
     <div class="sechead"><h2>Bảng giá dịch vụ khác</h2></div>
     <div class="xgrid">${extras}</div>`;
+}
+
+/* ============ Ảnh Booth (tự động từ Cloudinary) ============ */
+const BOOTH_CLOUD='ynewakqm', BOOTH_TAG='young-booth', BOOTH_DAYS=3;
+function boothUrl(x,tx){
+  const fmt=x.format||'jpg';
+  return `https://res.cloudinary.com/${BOOTH_CLOUD}/image/upload/${tx}/v${x.version}/${x.public_id}.${fmt}`;
+}
+async function renderBooth(app){
+  app.innerHTML=`<div class="phead">
+      <div class="kick">Young Booth · Ảnh tự động</div>
+      <h2 class="ptitle">Ảnh từ Booth</h2>
+      <p>Ảnh chụp &amp; in tại booth sẽ tự động hiện ở đây, lưu trong ${BOOTH_DAYS} ngày. Chạm vào ảnh để xem &amp; tải về.</p>
+    </div>
+    <div id="boothGrid" class="booth-grid"><div class="booth-empty">Đang tải ảnh…</div></div>`;
+  const grid=$('#boothGrid');
+  try{
+    const url=`https://res.cloudinary.com/${BOOTH_CLOUD}/image/list/${BOOTH_TAG}.json?_=${Date.now()}`;
+    const r=await fetch(url,{cache:'no-store'});
+    if(r.status===404){grid.innerHTML='<div class="booth-empty">Chưa có ảnh nào. Ảnh sẽ hiện sau khi in tại booth.</div>';return;}
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const j=await r.json();
+    const cut=Date.now()/1000-BOOTH_DAYS*86400;
+    const items=(j.resources||[]).filter(x=>!x.version||x.version>=cut).sort((a,b)=>(b.version||0)-(a.version||0));
+    if(location.hash!=='#/booth')return;
+    if(!items.length){grid.innerHTML='<div class="booth-empty">Chưa có ảnh nào trong '+BOOTH_DAYS+' ngày gần đây.</div>';return;}
+    grid.innerHTML=items.map(x=>
+      `<a class="booth-card" href="${boothUrl(x,'q_auto')}" target="_blank" rel="noopener">
+         <img loading="lazy" src="${boothUrl(x,'c_fill,g_auto,w_500,h_700,q_auto,f_auto')}" alt="Ảnh booth">
+       </a>`).join('');
+  }catch(e){
+    grid.innerHTML='<div class="booth-empty">Không tải được ảnh. Kiểm tra mạng, hoặc bật "Resource list" trên Cloudinary.<br><small>'+esc(e.message)+'</small></div>';
+  }
 }
 
 function coverOf(a){
