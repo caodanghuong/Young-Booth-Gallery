@@ -474,6 +474,11 @@ html{scroll-behavior:smooth}
 .sess-card{display:flex;flex-direction:column;gap:10px}
 .sess-card>a:first-child{display:block;border-radius:14px;overflow:hidden;background:var(--card,#fff);box-shadow:0 8px 24px rgba(0,0,0,.12);aspect-ratio:3/4}
 .sess-card>a:first-child img{width:100%;height:100%;object-fit:cover;display:block}
+.sess-vid{border-radius:14px;overflow:hidden;background:#000;box-shadow:0 8px 24px rgba(0,0,0,.12);aspect-ratio:3/4;display:flex;align-items:center}
+.sess-vid video{width:100%;height:100%;object-fit:contain;display:block}
+.wd-grid{align-items:start}
+.sess-card.wd-card>a:first-child{aspect-ratio:auto}
+.sess-card.wd-card>a:first-child img{height:auto}
 .sess-dl{display:block;text-align:center;text-decoration:none;font-weight:700;font-size:14px;padding:11px 12px;border-radius:12px}
 </style>
 
@@ -1077,12 +1082,14 @@ async function delReview(id){
 function render(){
   const app=$('#app');const h=location.hash;const onPricing=(h==='#/pricing');const onBooth=(h==='#/booth');
   const sess=h.startsWith('#/s/')?decodeURIComponent(h.slice(4)):null;
-  $('#searchBox').style.visibility=(state.albumId||onPricing||onBooth||sess)?'hidden':'visible';
+  const wd=h.startsWith('#/w/')?decodeURIComponent(h.slice(4)):null;
+  $('#searchBox').style.visibility=(state.albumId||onPricing||onBooth||sess||wd)?'hidden':'visible';
   const nh=$('#navHome'),np=$('#navPrice'),nb=$('#navBooth');
   if(nh){nh.classList.toggle('active',!onPricing&&!onBooth&&!sess);np.classList.toggle('active',onPricing);}
   if(nb)nb.classList.toggle('active',onBooth);
   if(onPricing)renderPricing(app);
   else if(sess)renderSession(app,sess);
+  else if(wd)renderWedding(app,wd);
   else if(onBooth)renderBooth(app);
   else if(state.albumId)renderAlbum(app);
   else renderHome(app);
@@ -1160,12 +1167,86 @@ async function renderBooth(app){
   }
 }
 
+/* ============ Album cưới (booth luồng Wedding -> #/w/<mã>) ============
+   Booth: admin bấm "Bắt đầu lưu album" -> mỗi ảnh in được đẩy lên Cloudinary với tag WD_TAG + tag mã album
+   (wd-<tên cô dâu chú rể>-<yyyymmdd>), context alb=<tên> | date=<YYYY-MM-DD>. Bấm End -> ngừng đẩy.
+   Album cưới KHÔNG tự xoá sau BOOTH_DAYS ngày (nằm ngoài thư mục young-booth/ mà script dọn ảnh quét). */
+const WD_TAG='yb-wedding';
+const wdCtx=x=>(x.context&&(x.context.custom||x.context))||{};
+const wdKeyOf=x=>wdCtx(x).key||(String(x.public_id||'').split('/').pop().match(/^(wd-[a-z0-9-]+)__/)||[])[1]||'';
+const wdDate=iso=>/^\d{4}-\d{2}-\d{2}$/.test(iso||'')?iso.split('-').reverse().join('/'):'';
+async function wdList(tag){
+  const r=await fetch(`https://res.cloudinary.com/${BOOTH_CLOUD}/image/list/${encodeURIComponent(tag)}.json?_=${Date.now()}`,{cache:'no-store'});
+  if(r.status===404)return [];
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return ((await r.json()).resources||[]);
+}
+async function renderWeddingFolders(){
+  let list=[];
+  try{list=await wdList(WD_TAG);}catch(e){console.warn('wedding',e);return;}
+  const sec=$('#wdSec'),grid=$('#wdGrid');if(!sec||!grid)return;
+  const by={};
+  list.forEach(x=>{const k=wdKeyOf(x);if(!k)return;
+    const c=wdCtx(x),a=by[k]||(by[k]={key:k,title:c.alb||'',date:c.date||'',n:0,cover:x,last:0});
+    a.n++;if(!a.title&&c.alb)a.title=c.alb;if(!a.date&&c.date)a.date=c.date;
+    if((x.version||0)>a.last){a.last=x.version||0;a.cover=x;}});
+  const q=(state.query||'').toLowerCase();
+  const albums=Object.values(by).filter(a=>!q||(a.title||a.key).toLowerCase().includes(q)).sort((a,b)=>b.last-a.last);
+  if(!albums.length){sec.hidden=true;return;}
+  sec.hidden=false;$('#wdCount').textContent=albums.length+' album';
+  grid.innerHTML='';
+  albums.forEach(a=>{
+    const card=el('div','card','');
+    card.innerHTML=`<div class="cover"><img loading="lazy" src="${boothUrl(a.cover,'c_fill,g_auto,w_500,h_625,q_auto,f_auto')}" alt=""><div class="scrim"></div></div>
+      <span class="cnt">${CAM.replace('1.6','2')} ${a.n}</span>
+      <div class="cap"><h3>${esc(a.title||a.key)}</h3>${a.date?`<div class="meta">Ngày cưới ${esc(wdDate(a.date))}</div>`:''}</div>`;
+    card.onclick=()=>location.hash='#/w/'+a.key;
+    grid.appendChild(card);
+  });
+}
+let wdTimer=null;
+async function renderWedding(app,key){
+  const here=()=>location.hash==='#/w/'+key;
+  // render() còn chạy lại khi dữ liệu Supabase đổi -> trang album này đang mở thì giữ nguyên, không dựng lại
+  if(app.dataset.wd===key&&$('#wdPhotos'))return;
+  app.dataset.wd=key;
+  if(wdTimer){clearInterval(wdTimer);wdTimer=null;}
+  app.innerHTML=`<div class="abar"><a class="back" href="#/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>Tất cả sự kiện</a></div>
+    <div class="phead"><div class="kick">Young Booth · Album cưới</div>
+      <h2 class="ptitle" id="wdTitle">Album cưới</h2><p id="wdSub">Đang tải ảnh…</p></div>
+    <div id="wdPhotos" class="booth-grid wd-grid"></div>`;
+  const grid=$('#wdPhotos');let shown=0;
+  async function load(){
+    if(!here())return;
+    let items;
+    try{items=(await wdList(key)).sort((a,b)=>(a.version||0)-(b.version||0));}
+    catch(e){if(here()&&!shown)$('#wdSub').innerHTML='Không tải được ảnh. <small>'+esc(e.message)+'</small>';return;}
+    if(!here()||!grid.isConnected)return;
+    const c=items.length?wdCtx(items[0]):{};
+    if(c.alb)$('#wdTitle').textContent=c.alb;
+    $('#wdSub').textContent=items.length
+      ?[c.date?'Ngày cưới '+wdDate(c.date):'',items.length+' ảnh'].filter(Boolean).join(' · ')+'. Chạm vào ảnh để xem, bấm Tải để lưu bản gốc.'
+      :'Chưa có ảnh nào. Ảnh sẽ hiện ở đây ngay sau khi in tại booth.';
+    // ảnh mới (in sau) thêm vào cuối, không vẽ lại cả lưới
+    items.slice(shown).forEach(x=>{
+      const d=document.createElement('div');d.className='sess-card wd-card';
+      d.innerHTML=`<a href="${boothUrl(x,'q_auto')}" target="_blank" rel="noopener"><img loading="lazy" src="${boothUrl(x,'w_700,q_auto,f_auto')}" alt="Ảnh cưới"></a>
+        <a class="btn sess-dl" href="https://res.cloudinary.com/${BOOTH_CLOUD}/image/upload/fl_attachment/v${x.version}/${x.public_id}.${x.format||'png'}" download target="_blank" rel="noopener">⬇ Tải ảnh</a>`;
+      grid.appendChild(d);
+    });
+    shown=Math.max(shown,items.length);
+  }
+  await load();
+  // trong lúc tiệc đang diễn ra: tự cập nhật ảnh mới mỗi 20 giây khi trang còn mở
+  wdTimer=setInterval(()=>{if(!here()){clearInterval(wdTimer);wdTimer=null;delete app.dataset.wd;return;}if(!document.hidden)load();},20000);
+}
+
 /* ============ Ảnh của 1 lượt chụp (QR trên giấy -> #/s/<id>) ============ */
 async function renderSession(app,id){
   app.innerHTML=`<div class="phead">
       <div class="kick">Young Booth · Ảnh của bạn</div>
       <h2 class="ptitle">Ảnh lượt chụp của bạn</h2>
-      <p>Tải Ảnh, GIF và Boomerang của bạn. Link lưu trong ${BOOTH_DAYS} ngày.</p>
+      <p>Tải Ảnh, GIF, Boomerang và video MP4 của bạn. Link lưu trong ${BOOTH_DAYS} ngày.</p>
     </div>
     <div id="sessGrid" class="booth-grid"><div class="booth-empty">Đang tải ảnh…</div></div>`;
   const grid=$('#sessGrid');
@@ -1174,7 +1255,8 @@ async function renderSession(app,id){
       const url=`https://res.cloudinary.com/${BOOTH_CLOUD}/image/list/sess-${encodeURIComponent(id)}.json?_=${Date.now()}`;
       const r=await fetch(url,{cache:'no-store'});
       if(r.status===404){
-        if(attempt<3){ setTimeout(()=>{ if(location.hash==='#/s/'+id) load(attempt+1); },2500); return; }
+        // booth hiện QR ngay khi khách bấm In, ảnh tải lên sau -> chờ tới ~40 giây
+        if(attempt<16){ if(attempt===1)grid.innerHTML='<div class="booth-empty">Ảnh đang được tải lên từ booth, chờ chút nhé…</div>'; setTimeout(()=>{ if(location.hash==='#/s/'+id) load(attempt+1); },2500); return; }
         grid.innerHTML='<div class="booth-empty">Chưa thấy ảnh. Ảnh có thể đang được tải lên — thử tải lại sau ít giây. (Hoặc đã quá '+BOOTH_DAYS+' ngày.)</div>'; return;
       }
       if(!r.ok)throw new Error('HTTP '+r.status);
@@ -1194,7 +1276,29 @@ async function renderSession(app,id){
           <a class="btn sess-dl" href="${full}" download target="_blank" rel="noopener">⬇ Tải ${label}</a>
         </div>`;
       }).join('');
+      loadVideos(0);
     }catch(e){ grid.innerHTML='<div class="booth-empty">Không tải được. <small>'+esc(e.message)+'</small></div>'; }
+  }
+  // Bản MP4 (nét hơn GIF) của ảnh động. Booth tải video lên SAU ảnh nên có thể chưa có ngay -> thử lại vài lần.
+  async function loadVideos(attempt){
+    if(location.hash!=='#/s/'+id)return;
+    let vids=[];
+    try{
+      const r=await fetch(`https://res.cloudinary.com/${BOOTH_CLOUD}/video/list/sess-${encodeURIComponent(id)}.json?_=${Date.now()}`,{cache:'no-store'});
+      if(r.ok)vids=((await r.json()).resources||[]).filter(x=>(x.format||'mp4')==='mp4').sort((a,b)=>(a.version||0)-(b.version||0));
+    }catch(e){}
+    if(location.hash!=='#/s/'+id)return;
+    const have=grid.querySelectorAll('.sess-card.vid').length;
+    vids.slice(have).forEach((x,i)=>{
+      const n=have+i+1, label='Video MP4'+(n>1?' '+n:'');
+      const base=`https://res.cloudinary.com/${BOOTH_CLOUD}/video/upload`, tail=`v${x.version}/${x.public_id}.mp4`;
+      const d=document.createElement('div'); d.className='sess-card vid';
+      d.innerHTML=`<div class="sess-vid"><video src="${base}/${tail}" autoplay loop muted playsinline controls preload="metadata"></video></div>
+        <a class="btn sess-dl" href="${base}/fl_attachment/${tail}" download target="_blank" rel="noopener">⬇ Tải ${label} (nét hơn GIF)</a>`;
+      grid.appendChild(d);
+    });
+    // lượt ảnh thường có 2 video (GIF + Boomerang); chưa đủ thì hỏi lại sau 6s, tối đa ~1 phút
+    if(vids.length<2&&attempt<10)setTimeout(()=>loadVideos(attempt+1),6000);
   }
   load(0);
 }
@@ -1231,8 +1335,11 @@ function renderHome(app){
   html+=`<div class="sechead"><h2>Sự kiện</h2>
     <span class="count" id="albCount"></span></div>`;
   html+=`<div class="grid" id="grid"></div>`;
+  html+=`<div id="wdSec" hidden><div class="sechead"><h2>Album cưới</h2><span class="count" id="wdCount"></span></div>
+    <div class="grid" id="wdGrid"></div></div>`;
   app.innerHTML=html;
   renderGrid(true);
+  renderWeddingFolders();
   startHeroRotator();
 }
 const HERO_WORDS=['khoảnh khắc','Young Booth'];
